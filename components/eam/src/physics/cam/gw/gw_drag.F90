@@ -419,18 +419,14 @@ subroutine gw_init(pbuf2d)
           'U tendency - orographic gravity wave drag')
      call addfld ('VTGWORO',(/ 'lev' /), 'A','m/s2', &
           'V tendency - orographic gravity wave drag')
-     call addfld ('ORO_TEND_T',(/ 'lev' /), 'A','K/s', &
-          'T tendency - orographic gravity wave drag')
+     ! ML training targets: raw gw_drag_prof output for the orographic
+     ! source, before the landfrac scaling and KE-dissipation heating
+     ! applied in gw_tend. With ngwv=0 the solver returns zero
+     ! temperature/constituent tendencies, so only U and V are written.
      call addfld ('ORO_TEND_U',(/ 'lev' /), 'A','m/s2', &
-          'U tendency - orographic gravity wave drag')
+          'Orographic U tendency - raw gw_drag_prof output (ML training)')
      call addfld ('ORO_TEND_V',(/ 'lev' /), 'A','m/s2', &
-          'V tendency - orographic gravity wave drag')
-     call addfld ('ORO_TEND_Q_VAP',(/ 'lev' /), 'A','s-1', &
-             'Q vapor tendency - orographic gravity wave drag')
-     call addfld ('ORO_TEND_Q_LIQ',(/ 'lev' /), 'A','s-1', &
-             'Q liquid tendency - orographic gravity wave drag')
-     call addfld ('ORO_TEND_Q_ICE',(/ 'lev' /), 'A','s-1', &
-             'Q ice tendency - orographic gravity wave drag')
+          'Orographic V tendency - raw gw_drag_prof output (ML training)')
      call addfld ('TAUGWX',horiz_only,    'A','N/m2', &
           'Zonal gravity wave surface stress')
      call addfld ('TAUGWY',horiz_only,    'A','N/m2', &
@@ -516,6 +512,7 @@ subroutine gw_init(pbuf2d)
         ! Output for gravity waves from frontogenesis.
         call gw_spec_addflds(prefix=cm_pf, scheme="C&M", &
              history_waccm=history_waccm)
+        call gw_ml_addflds(prefix=cm_pf, scheme="C&M")
 
         call addfld ('FRONTGF', (/ 'lev' /), 'A', 'K^2/M^2/S', &
              'Frontogenesis function at gws src level')
@@ -541,6 +538,7 @@ subroutine gw_init(pbuf2d)
         ! Output for gravity waves from the Beres scheme.
         call gw_spec_addflds(prefix=beres_pf, scheme="Beres", &
              history_waccm=history_waccm)
+        call gw_ml_addflds(prefix=beres_pf, scheme="Beres")
 
         call addfld ('NETDT',(/ 'lev' /), 'A','K/s', &
              'Net heating rate')
@@ -729,8 +727,6 @@ subroutine gw_tend(state, sgh, pbuf, dt, ptend, cam_in)
   real(r8) :: utgw(state%ncol,pver) ! zonal wind tendency
   real(r8) :: vtgw(state%ncol,pver) ! meridional wind tendency
 
-  real(r8) :: ttgw_ml(state%ncol,pver) ! temperature tendency  
-
   real(r8) :: ni(state%ncol,0:pver) ! interface Brunt-Vaisalla frequency
   real(r8) :: nm(state%ncol,pver)   ! midpoint Brunt-Vaisalla frequency
   real(r8) :: rhoi(state%ncol,0:pver)     ! interface density
@@ -916,6 +912,12 @@ subroutine gw_tend(state, sgh, pbuf, dt, ptend, cam_in)
              effgw_beres, c,   kvtt, q,  dse,  tau,  utgw,  vtgw, &
              ttgw, qtgw,  taucd,     egwdffi,  gwut, dttdf, dttke)
 
+        ! ML training targets: raw solver output for this source alone,
+        ! before momentum_energy_conservation and before accumulation
+        ! into ptend.
+        call gw_ml_outflds(beres_pf, lchnk, ncol, tend_level, &
+             utgw, vtgw, ttgw, qtgw, taucd)
+
         !  add the diffusion coefficients
         do k = 0, pver
            egwdffi_tot(:,k) = egwdffi_tot(:,k) + egwdffi(:,k)
@@ -941,7 +943,7 @@ subroutine gw_tend(state, sgh, pbuf, dt, ptend, cam_in)
              pint, dpm, u, v, ptend%u, ptend%v, ptend%s, utgw, vtgw, ttgw)
 
         call gw_spec_outflds(beres_pf, lchnk, ncol, pgwv, c, u, v, &
-             xv, yv, gwut, dttdf, dttke, tau(:,:,1:), utgw, vtgw, qtgw, taucd, state)
+             xv, yv, gwut, dttdf, dttke, tau(:,:,1:), utgw, vtgw, taucd, state)
 
         ! Note: This is probably redundant, because ZMDT is already being
         ! output...
@@ -979,6 +981,12 @@ subroutine gw_tend(state, sgh, pbuf, dt, ptend, cam_in)
              effgw_cm,    c,   kvtt, q,  dse,  tau,  utgw,  vtgw, &
              ttgw, qtgw,  taucd,     egwdffi,  gwut, dttdf, dttke)
 
+        ! ML training targets: raw solver output for this source alone,
+        ! before momentum_energy_conservation and before accumulation
+        ! into ptend.
+        call gw_ml_outflds(cm_pf, lchnk, ncol, tend_level, &
+             utgw, vtgw, ttgw, qtgw, taucd)
+
         !  add the diffusion coefficients
         do k = 0, pver
            egwdffi_tot(:,k) = egwdffi_tot(:,k) + egwdffi(:,k)
@@ -1004,7 +1012,7 @@ subroutine gw_tend(state, sgh, pbuf, dt, ptend, cam_in)
              pint, dpm, u, v, ptend%u, ptend%v, ptend%s, utgw, vtgw, ttgw)
 
         call gw_spec_outflds(cm_pf, lchnk, ncol, pgwv, c, u, v, &
-             xv, yv, gwut, dttdf, dttke, tau(:,:,1:), utgw, vtgw, qtgw, taucd, state)
+             xv, yv, gwut, dttdf, dttke, tau(:,:,1:), utgw, vtgw, taucd, state)
 
         call outfld ('FRONTGF', frontgf, pcols, lchnk)
         call outfld ('FRONTGFA', frontga, pcols, lchnk)
@@ -1032,6 +1040,11 @@ subroutine gw_tend(state, sgh, pbuf, dt, ptend, cam_in)
           piln, rhoi,       nm,   ni, ubm,  ubi,  xv,    yv,   &
           effgw_oro,   c,   kvtt, q,  dse,  tau,  utgw,  vtgw, &
           ttgw, qtgw,  taucd,     egwdffi,  gwut(:,:,0:0), dttdf, dttke)
+
+     ! ML training targets: raw solver output for the orographic source,
+     ! before landfrac scaling and KE-dissipation heating below.
+     call outfld('ORO_TEND_U', utgw,  ncol, lchnk)
+     call outfld('ORO_TEND_V', vtgw,  ncol, lchnk)
   endif
   !
   if ( use_od_ls .or. use_od_bl .or. use_od_ss) then
@@ -1061,9 +1074,6 @@ subroutine gw_tend(state, sgh, pbuf, dt, ptend, cam_in)
       use_od_ls .or.&
       use_od_bl .or.&
       use_od_ss) then
-
-     call outfld('ORO_TEND_U', utgw,  ncol, lchnk)
-     call outfld('ORO_TEND_V', vtgw,  ncol, lchnk)
 
      if(.not. use_gw_energy_fix) then
         !original
@@ -1110,26 +1120,10 @@ subroutine gw_tend(state, sgh, pbuf, dt, ptend, cam_in)
         end do
      end do
 
-     !Keep original units for ttgw
-     if(.not. use_gw_energy_fix) then
-        do k = 1, pver
-           ttgw_ml(:,k) = ttgw(:,k) * cpairv(:ncol, k, lchnk)
-        enddo
-     else
-        do k = 1, pver
-           ttgw_ml(:ncol,k) = ttgw(:ncol,k) * cpairv(:ncol, k, lchnk)
-        enddo
-     end if
-
      ! Write output fields to history file
      call outfld('UTGWORO', utgw,  ncol, lchnk)
      call outfld('VTGWORO', vtgw,  ncol, lchnk)
      call outfld('TTGWORO', ttgw,  ncol, lchnk)
-
-     call outfld('ORO_TEND_T', ttgw_ml, ncol, lchnk)
-     call outfld('ORO_TEND_Q_VAP', qtgw(:,:,1), ncol, lchnk)
-     call outfld('ORO_TEND_Q_LIQ', qtgw(:,:,2), ncol, lchnk)
-     call outfld('ORO_TEND_Q_ICE', qtgw(:,:,3), ncol, lchnk)
      !
      if (use_gw_oro) then
      !old gwd scheme
@@ -1209,24 +1203,6 @@ subroutine gw_spec_addflds(prefix, scheme, history_waccm)
        trim(scheme)//' U tendency - gravity wave spectrum')
   call addfld (trim(prefix)//'VTGWSPEC',(/ 'lev' /), 'A','m/s2', &
        trim(scheme)//' V tendency - gravity wave spectrum')
-
-  ! Wind tendencies for ML training.
-  call addfld (trim(prefix)//'_TEND_U',(/ 'lev' /), 'A','m/s2', &
-       trim(scheme)//' U tendency - gravity wave spectrum')
-  call addfld (trim(prefix)//'_TEND_V',(/ 'lev' /), 'A','m/s2', &
-       trim(scheme)//' V tendency - gravity wave spectrum')
-
-  ! Temperature tendencies for ML training.
-  call addfld (trim(prefix)//'_TEND_T',(/ 'lev' /), 'A','K/s', &
-       trim(scheme)//' T tendency - gravity wave spectrum')
-
-  ! Constituens tendencies for ML training.
-  call addfld (trim(prefix)//'_TEND_Q_VAP',(/ 'lev' /), 'A','s-1', &
-       trim(scheme)//' Q vapor tendency - gravity wave spectrum')
-  call addfld (trim(prefix)//'_TEND_Q_LIQ',(/ 'lev' /), 'A','s-1', &
-       trim(scheme)//' Q liquid tendency - gravity wave spectrum')
-  call addfld (trim(prefix)//'_TEND_Q_ICE',(/ 'lev' /), 'A','s-1', &
-       trim(scheme)//' Q ice tendency - gravity wave spectrum')
 
   ! Wind tendencies broken across five spectral bins.
   call addfld (trim(prefix)//'UTEND1',  (/ 'lev' /), 'A','m/s2', &
@@ -1308,9 +1284,112 @@ end subroutine gw_spec_addflds
 
 !==========================================================================
 
+! Add history fields used as ML training targets for a spectral gravity
+! wave source. These are the raw gw_drag_prof outputs for a single source,
+! captured before momentum_energy_conservation is applied, so that the
+! conservation fixer can be re-applied in-model to emulated tendencies.
+subroutine gw_ml_addflds(prefix, scheme)
+  use cam_history, only: addfld, horiz_only
+
+  ! Prefix prepended to output fields.
+  character(len=*), intent(in) :: prefix
+  ! Gravity wave scheme name prepended to output field descriptions.
+  character(len=*), intent(in) :: scheme
+
+  ! Wind tendencies.
+  call addfld (trim(prefix)//'_TEND_U',(/ 'lev' /), 'A','m/s2', &
+       trim(scheme)//' U tendency - raw gw_drag_prof output (ML training)')
+  call addfld (trim(prefix)//'_TEND_V',(/ 'lev' /), 'A','m/s2', &
+       trim(scheme)//' V tendency - raw gw_drag_prof output (ML training)')
+
+  ! Dry static energy tendency (ttgw = dttdf + dttke).
+  call addfld (trim(prefix)//'_TEND_S',(/ 'lev' /), 'A','J/kg/s', &
+       trim(scheme)//' dry static energy tendency - raw gw_drag_prof output (ML training)')
+
+  ! Constituent tendencies.
+  call addfld (trim(prefix)//'_TEND_Q_VAP',(/ 'lev' /), 'A','kg/kg/s', &
+       trim(scheme)//' Q vapor tendency - raw gw_drag_prof output (ML training)')
+  call addfld (trim(prefix)//'_TEND_Q_LIQ',(/ 'lev' /), 'A','kg/kg/s', &
+       trim(scheme)//' Q liquid tendency - raw gw_drag_prof output (ML training)')
+  call addfld (trim(prefix)//'_TEND_Q_ICE',(/ 'lev' /), 'A','kg/kg/s', &
+       trim(scheme)//' Q ice tendency - raw gw_drag_prof output (ML training)')
+
+  ! Directional Reynolds stress at the source interface, needed by
+  ! momentum_energy_conservation to deposit unabsorbed momentum below the
+  ! source level.
+  call addfld (trim(prefix)//'_TAUCD_E_SRC',horiz_only, 'A','Pa', &
+       trim(scheme)//' eastward stress at tend_level interface (ML training)')
+  call addfld (trim(prefix)//'_TAUCD_W_SRC',horiz_only, 'A','Pa', &
+       trim(scheme)//' westward stress at tend_level interface (ML training)')
+  call addfld (trim(prefix)//'_TAUCD_N_SRC',horiz_only, 'A','Pa', &
+       trim(scheme)//' northward stress at tend_level interface (ML training)')
+  call addfld (trim(prefix)//'_TAUCD_S_SRC',horiz_only, 'A','Pa', &
+       trim(scheme)//' southward stress at tend_level interface (ML training)')
+
+  ! Source/tendency level index (1-based interface index).
+  call addfld (trim(prefix)//'_TEND_LEVEL',horiz_only, 'A','1', &
+       trim(scheme)//' interface index of lowest level with wind tendencies (ML training)')
+
+end subroutine gw_ml_addflds
+
+!==========================================================================
+
+! Write ML training targets for a spectral gravity wave source. Must be
+! called immediately after gw_drag_prof and before
+! momentum_energy_conservation.
+subroutine gw_ml_outflds(prefix, lchnk, ncol, tend_level, &
+     utgw, vtgw, ttgw, qtgw, taucd)
+
+  use gw_common, only: west, east, south, north
+
+  ! Prefix prepended to output fields.
+  character(len=*), intent(in) :: prefix
+  ! Chunk and number of columns in the chunk.
+  integer, intent(in) :: lchnk
+  integer, intent(in) :: ncol
+  ! Lowest level where wind tendencies are calculated.
+  integer, intent(in) :: tend_level(ncol)
+  ! Zonal and meridional wind tendencies.
+  real(r8), intent(in) :: utgw(ncol,pver)
+  real(r8), intent(in) :: vtgw(ncol,pver)
+  ! Dry static energy tendency.
+  real(r8), intent(in) :: ttgw(ncol,pver)
+  ! Constituent tendencies.
+  real(r8), intent(in) :: qtgw(ncol,pver,pcnst)
+  ! Reynolds stress for waves propagating in each cardinal direction.
+  real(r8), intent(in) :: taucd(ncol,0:pver,4)
+
+  integer :: i
+  real(r8) :: taucd_src(ncol,4)
+  real(r8) :: tend_level_r8(ncol)
+
+  do i = 1, ncol
+     taucd_src(i,:) = taucd(i,tend_level(i),:)
+     tend_level_r8(i) = real(tend_level(i), r8)
+  end do
+
+  call outfld (trim(prefix)//'_TEND_U', utgw, ncol, lchnk)
+  call outfld (trim(prefix)//'_TEND_V', vtgw, ncol, lchnk)
+  call outfld (trim(prefix)//'_TEND_S', ttgw, ncol, lchnk)
+
+  call outfld (trim(prefix)//'_TEND_Q_VAP', qtgw(:,:,1), ncol, lchnk)
+  call outfld (trim(prefix)//'_TEND_Q_LIQ', qtgw(:,:,2), ncol, lchnk)
+  call outfld (trim(prefix)//'_TEND_Q_ICE', qtgw(:,:,3), ncol, lchnk)
+
+  call outfld (trim(prefix)//'_TAUCD_E_SRC', taucd_src(:,east),  ncol, lchnk)
+  call outfld (trim(prefix)//'_TAUCD_W_SRC', taucd_src(:,west),  ncol, lchnk)
+  call outfld (trim(prefix)//'_TAUCD_N_SRC', taucd_src(:,north), ncol, lchnk)
+  call outfld (trim(prefix)//'_TAUCD_S_SRC', taucd_src(:,south), ncol, lchnk)
+
+  call outfld (trim(prefix)//'_TEND_LEVEL', tend_level_r8, ncol, lchnk)
+
+end subroutine gw_ml_outflds
+
+!==========================================================================
+
 ! Outputs for spectral waves.
 subroutine gw_spec_outflds(prefix, lchnk, ncol, ngwv, c, u, v, xv, yv, &
-     gwut, dttdf, dttke, tau, utgw, vtgw, qtgw, taucd, state)
+     gwut, dttdf, dttke, tau, utgw, vtgw, taucd, state)
 
   use gw_common, only: west, east, south, north
   use interpolate_data, only: vertinterp
@@ -1340,8 +1419,6 @@ subroutine gw_spec_outflds(prefix, lchnk, ncol, ngwv, c, u, v, xv, yv, &
   ! Zonal and meridional total wind tendencies.
   real(r8), intent(in) :: utgw(ncol,pver)
   real(r8), intent(in) :: vtgw(ncol,pver)
-  ! Constituent tendencies
-  real(r8), intent(in) :: qtgw(ncol,pver,pcnst)
   ! Reynolds stress for waves propagating in each cardinal direction.
   real(r8), intent(in) :: taucd(ncol,0:pver,4)
   type(physics_state), intent(in) :: state      ! physics state structure
@@ -1501,18 +1578,6 @@ subroutine gw_spec_outflds(prefix, lchnk, ncol, ngwv, c, u, v, xv, yv, &
   ! Total wind tendencies.
   call outfld (trim(prefix)//'UTGWSPEC', utgw , ncol, lchnk)
   call outfld (trim(prefix)//'VTGWSPEC', vtgw , ncol, lchnk)
-
-  ! Total wind tendencies for ML training.
-  call outfld (trim(prefix)//'_TEND_U', utgw , ncol, lchnk)
-  call outfld (trim(prefix)//'_TEND_V', vtgw , ncol, lchnk)
-
-  ! Temperature tendencies for ML training.
-  call outfld (trim(prefix)//'_TEND_T', dttdf+dttke , ncol, lchnk)
-       
-  ! Constituents tendencies for ML training.
-  call outfld (trim(prefix)//'_TEND_Q_VAP', qtgw(:,:,1) , ncol, lchnk)
-  call outfld (trim(prefix)//'_TEND_Q_LIQ', qtgw(:,:,2) , ncol, lchnk)
-  call outfld (trim(prefix)//'_TEND_Q_ICE', qtgw(:,:,3) , ncol, lchnk)
 
   ! Tau in each direction.
   call outfld (trim(prefix)//'TAUE', taucd(:,:,east), ncol, lchnk)
